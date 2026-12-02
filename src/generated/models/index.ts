@@ -1,5 +1,13 @@
 export type * from "./AmmoId";
 export * from "./ApiError";
+export * from "./ApiError400";
+export * from "./ApiError401";
+export * from "./ApiError403";
+export * from "./ApiError404";
+export * from "./ApiError409";
+export * from "./ApiError429";
+export * from "./ApiError500";
+export * from "./ApiError503";
 export type * from "./ApiFiltersAttacksRevivesEnum";
 export type * from "./ApiKeyAccessTypeEnum";
 export type * from "./ApplicationStatusEnum";
