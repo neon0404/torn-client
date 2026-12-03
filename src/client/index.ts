@@ -48,11 +48,13 @@ export interface TornAPIOptions extends Omit<RequestHandlerOptions, "apiKeys"> {
  * | :--- | :--- | :--- | :--- |
  * | `apiKeys` | `string[]` | **Required** | An array of one or more Torn API keys |
  * | `rateLimitMode` | `'autoDelay' │ 'throwOnLimit' │ 'ignore'` | `'autoDelay'` | How to handle the 100 requests/minute limit |
+ * | `maxRequestsPerMinute` | `number` | `100` | Most requests the client sends per key per minute (integer, 1 to 100). Lower it to leave headroom for other tools |
+ * | `serverRateLimitRetries` | `number` | `3` | How often a request Torn rejects with error code 5 is resent (`autoDelay` only). `0` disables |
  * | `apiKeyBalancing` | `'roundRobin' │ 'random'` | `'roundRobin'` | Strategy for distributing requests across multiple keys |
  * | `comment` | `string` | `undefined` | A comment to include in the `comment` query parameter for your requests |
  * | `headers` | `Record<string, string>` | `{}` | Custom headers to send with each request |
  * | `verbose` | `boolean` | `false` | If `true`, logs all outgoing requests, responses, and rate limit events |
- * | `onRateLimit` | `(event: RateLimitEvent) => void` | `undefined` | Called when a request starts waiting for the rate limit and when it resumes (`autoDelay` only) |
+ * | `onRateLimit` | `(event: RateLimitEvent) => void` | `undefined` | Called when a request starts waiting for the rate limit (client-side or after error code 5) and when it resumes (`autoDelay` only) |
  *
  * ## Core Concepts
  *
@@ -81,6 +83,7 @@ export interface TornAPIOptions extends Omit<RequestHandlerOptions, "apiKeys"> {
  * ### Rate Limiting
  *
  * -   **`autoDelay` (Default)**: Automatically queues requests to ensure you do not exceed the 100 req/min limit
+ *     (or `maxRequestsPerMinute`), and resends requests Torn rejects with error code 5 ("Too many requests")
  * -   **`throwOnLimit`**: Throws a `TornRateLimitError` if a request would exceed the limit
  * -   **`ignore`**: Disables rate limiting. Not recommended unless you have your own external limiter
  *
@@ -115,6 +118,28 @@ export interface TornAPIOptions extends Omit<RequestHandlerOptions, "apiKeys"> {
  *
  * `waiting` events repeat whenever a request has to wait again (another request took the freed slot),
  * each with a fresh `resumeAt`. `getRateLimitStatus()` returns the same information on demand
+ *
+ * Each `waiting` event has a `reason`: `'client'` when this client's own counter is full,
+ * `'server'` when Torn returned error code 5
+ *
+ * ### Sharing the limit with other tools
+ *
+ * Torn's limit is 100 requests/minute per **user**, shared by all of that user's keys and every tool using them.
+ * The client only counts its own requests, so Torn can still answer with error code 5 ("Too many requests")
+ *
+ * In `autoDelay` mode such a request backs its key off for 10s, 20s, 40s, ... (capped at 60s, one step per
+ * consecutive code 5) and is resent, up to `serverRateLimitRetries` times (default 3). Other requests on the key wait too,
+ * and an unaffected key is used instead if there is one. This makes most caller-side retry loops unnecessary.
+ * When the retries are exhausted, the `TornApiError` with `code === 5` is thrown as before. Other error codes are never retried
+ *
+ * Set `maxRequestsPerMinute` below 100 to leave headroom for other tools:
+ *
+ * ```
+ * const client = new TornAPI({
+ *   apiKeys: ["YOUR_API_KEY"],
+ *   maxRequestsPerMinute: 80,
+ * });
+ * ```
  *
  * @category Core
  */
@@ -161,6 +186,8 @@ export class TornAPI {
   /**
    * Returns real-time rate limit information for each API key
    * and values contain usage details
+   *
+   * `remaining` is counted against `maxRequestsPerMinute`
    */
   public getRateLimitInfo(): Record<
     string,
@@ -170,8 +197,9 @@ export class TornAPI {
   }
 
   /**
-   * Returns how many requests are currently held back by the client-side rate limiter
-   * and the earliest time one of them will try again (`null` if nothing is waiting)
+   * Returns how many requests are currently held back by the rate limiter (including requests
+   * waiting to be resent after Torn error code 5) and the earliest time one of them will try again
+   * (`null` if nothing is waiting)
    *
    * Useful for polling; use the `onRateLimit` option to be notified instead
    * `waiting` is always 0 outside `autoDelay` mode

@@ -29,13 +29,26 @@ export type Requester = <T = unknown>(
 ) => Promise<T>;
 
 /**
- * Emitted through the `onRateLimit` option while requests are held back by the
- * client-side rate limiter (`autoDelay` mode only)
+ * Why a request is waiting for the rate limit
  *
- * - `waiting`: a request found every key at its 100 requests/minute limit and is about to sleep.
+ * - `client`: this client's own counter is full: every key already sent `maxRequestsPerMinute`
+ *   requests in the last 60 seconds
+ * - `server`: Torn rejected a request with error code 5 ("Too many requests"), e.g. because another
+ *   tool or client uses the same user's budget, so the key is backed off before it is used again
+ *
+ * @category Core
+ */
+export type RateLimitWaitReason = "client" | "server";
+
+/**
+ * Emitted through the `onRateLimit` option while requests are held back by the
+ * rate limiter (`autoDelay` mode only)
+ *
+ * - `waiting`: a request found no usable key and is about to sleep, either because every key is at
+ *   its `maxRequestsPerMinute` limit or because Torn answered with error code 5 (see `reason`).
  *   Emitted each time a request (re-)enters the delay loop, so a request that wakes up and loses
  *   the freed slot to another one emits `waiting` again with a new `resumeAt`
- * - `resumed`: a request that had been waiting got a key and is being sent
+ * - `resumed`: a request that had been waiting got a key and is being sent (or resent)
  *
  * Events never contain API keys
  *
@@ -50,6 +63,11 @@ export type RateLimitEvent =
       resumeAt: number;
       /** Number of requests currently waiting, including this one */
       queued: number;
+      /**
+       * What this wait is for: `client` when the client's own per-key counter is full,
+       * `server` when the key is backed off after Torn returned error code 5
+       */
+      reason: RateLimitWaitReason;
     }
   | {
       type: "resumed";
@@ -70,7 +88,8 @@ export type RateLimitEvent =
 export type RateLimitListener = (event: RateLimitEvent) => void;
 
 /**
- * Snapshot of requests currently held back by the client-side rate limiter
+ * Snapshot of requests currently held back by the rate limiter
+ * (waiting for the client's own counter or for a server-side backoff after error code 5)
  *
  * @category Core
  */

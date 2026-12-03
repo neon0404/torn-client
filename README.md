@@ -24,7 +24,7 @@ This client provides full type safety, built-in rate limiting and automatic mult
 -   **Cross-Environment**: Works seamlessly in both Node.js and browser environments
 -   **Zero Runtime Dependencies**: No external dependencies, ensuring a lightweight footprint and easy integration
 -   **Multi-Key Management**: Automatically balances requests across multiple API keys using round-robin or random strategies
--   **Built-in Rate Limiting**: Avoids hitting the API limit by auto-delaying requests
+-   **Built-in Rate Limiting**: Avoids hitting the API limit by auto-delaying requests, and retries requests Torn rejects with "Too many requests"
 -   **Robust Pagination**: Simple `.next()` and `.prev()` methods are always available on paginated API responses
 -   **Auto-Generated**: The client is generated from the official OpenAPI specification, ensuring it stays up-to-date with API changes
 
@@ -126,12 +126,39 @@ function render() {
 
 The callback receives a `RateLimitEvent`:
 
--   `{ type: 'waiting', waitMs, resumeAt, queued }` each time a request starts (or, after losing the freed slot to another request, restarts) waiting
--   `{ type: 'resumed', waitedMs, queued }` when a waiting request gets a key and is sent
+-   `{ type: 'waiting', waitMs, resumeAt, queued, reason }` each time a request starts (or, after losing the freed slot to another request, restarts) waiting
+-   `{ type: 'resumed', waitedMs, queued }` when a waiting request gets a key and is sent (or resent)
 
-`queued` is the number of requests waiting at that moment. Errors thrown by the callback are caught and never affect the request  
-`client.getRateLimitStatus()` returns `{ waiting, resumeAt }` on demand (`resumeAt` is `null` when nothing is waiting)  
+`queued` is the number of requests waiting at that moment. `reason` says what the request is waiting for:
+
+-   `'client'`: this client's own counter is full (every key sent `maxRequestsPerMinute` requests in the last minute)
+-   `'server'`: Torn rejected a request with error code 5 ("Too many requests") and the key is backed off
+
+Errors thrown by the callback are caught and never affect the request  
+`client.getRateLimitStatus()` returns `{ waiting, resumeAt }` on demand (`resumeAt` is `null` when nothing is waiting), including requests waiting to be resent after code 5  
 No events are emitted in `throwOnLimit` or `ignore` mode
+
+### Sharing the limit with other tools
+
+Torn allows 100 requests per minute per **user**, shared by all of that user's keys and every tool using them.
+The client only counts its own requests, so Torn can still reject one with error code 5, e.g. when another tool uses the same budget
+or a page reload starts a fresh client. Two options deal with that:
+
+```ts
+const client = new TornAPI({
+    apiKeys: ['YOUR_API_KEY'],
+    // Send at most 80 requests per minute per key, leaving headroom for other tools (default 100, max 100)
+    maxRequestsPerMinute: 80,
+    // Resend requests Torn rejects with code 5 up to 3 times (the default; 0 disables)
+    serverRateLimitRetries: 3,
+});
+```
+
+In `autoDelay` mode, a request that gets code 5 backs its key off for 10s, then 20s, 40s, ... (capped at 60s) on each consecutive code 5,
+and is resent once a key is usable again. Other requests on that key wait too instead of piling onto the server, and a key that is
+not backed off is used instead if there is one. While waiting, the request emits `waiting` (with `reason: 'server'`) and `resumed` like any other waiting request.
+So most code no longer needs its own retry loop for code 5. Only when the retries run out is the `TornApiError` with `code === 5` thrown, as before.
+Other error codes are never retried, and `throwOnLimit` and `ignore` mode never retry
 
 ## Documentation
 

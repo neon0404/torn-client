@@ -7,7 +7,23 @@ import type {
   RateLimitEvent,
   RateLimitListener,
   RateLimitStatus,
+  RateLimitWaitReason,
 } from "./types";
+
+/** Torn's limit: 100 requests per minute per user, shared by all of that user's keys */
+const TORN_MAX_REQUESTS_PER_MINUTE = 100;
+
+/** Torn API error code for "Too many requests" */
+const TOO_MANY_REQUESTS_CODE = 5;
+
+/** First backoff after Torn returns error code 5; doubles with every consecutive code 5 */
+const SERVER_BACKOFF_BASE_MS = 10_000;
+
+/** Upper bound for the backoff after error code 5 */
+const SERVER_BACKOFF_MAX_MS = 60_000;
+
+/** Default for `serverRateLimitRetries` */
+const DEFAULT_SERVER_RATE_LIMIT_RETRIES = 3;
 
 /**
  * Checks if an unknown value is an Error
@@ -61,6 +77,24 @@ const isApiError = (data: unknown): data is ApiErrorPayload => {
 };
 
 /**
+ * Generic HTTP errors whose body was Torn error code 5
+ *
+ * Torn only answers with HTTP 429 when the request sends the `X-Http-Status-Codes: true` header
+ * (without it, code 5 comes back as HTTP 200 with a JSON error body). Those responses keep
+ * throwing the same generic error as before; this set only marks them as retryable
+ */
+const httpTooManyRequestsErrors = new WeakSet<Error>();
+
+/**
+ * Checks if an error means Torn rejected the request with error code 5 ("Too many requests")
+ * @param {unknown} error - The error thrown while sending a request
+ * @returns {boolean} True if the request hit Torn's server-side rate limit
+ */
+const isServerRateLimitError = (error: unknown): boolean =>
+  (error instanceof TornApiError && error.code === TOO_MANY_REQUESTS_CODE) ||
+  (isError(error) && httpTooManyRequestsErrors.has(error));
+
+/**
  * Type definition for the raw paginated response structure from the Torn API,
  * which contains metadata for navigation
  */
@@ -100,6 +134,24 @@ export interface RequestHandlerOptions {
   apiKeys: string[];
   /** Strategy for handling the 100 requests/minute rate limit. Defaults to 'autoDelay' */
   rateLimitMode?: RateLimitMode;
+  /**
+   * The most requests this client sends per key in any 60 second window. Defaults to 100 (Torn's limit)
+   *
+   * Torn's limit is per user and shared by all of that user's keys and every tool using them,
+   * so set this lower (e.g. 80) to leave headroom for other tools. Must be an integer from 1 to 100
+   */
+  maxRequestsPerMinute?: number;
+  /**
+   * How many times a request rejected by Torn with error code 5 ("Too many requests") is retried
+   * in `autoDelay` mode. Defaults to 3; 0 disables retries
+   *
+   * The client only counts its own requests, so Torn can still reject one when something else
+   * shares the user's budget. The key is then backed off (10s, 20s, 40s, ... capped at 60s,
+   * one step per consecutive code 5 on the request) and the request is resent once it is usable again.
+   * When the retries are exhausted, the `TornApiError` (code 5) from the last attempt is thrown.
+   * Other error codes are never retried. Not used in `throwOnLimit` or `ignore` mode
+   */
+  serverRateLimitRetries?: number;
   /** A comment to include with every API request */
   comment?: string;
   /** Custom headers to send with every request */
@@ -132,8 +184,20 @@ export class RequestHandler {
   private readonly apiKeyBalancing: ApiKeyBalancing;
   private readonly verbose: boolean;
   private readonly onRateLimit: RateLimitListener | undefined;
+  private readonly maxRequestsPerMinute: number;
+  private readonly serverRateLimitRetries: number;
   private apiKeyIndex = 0;
   private readonly requestTimestamps: Map<string, number[]> = new Map();
+  /** Increments for every attempt sent, to tell which attempts were sent before a backoff started */
+  private sendCount = 0;
+  /**
+   * Keys Torn recently rejected with error code 5, mapped to until when the key must not be used
+   * (`until`) and the number of attempts sent when the latest code 5 arrived (`sinceSend`)
+   */
+  private readonly blockedKeys: Map<
+    string,
+    { sinceSend: number; until: number }
+  > = new Map();
   /**
    * Requests currently in the autoDelay loop, mapped to the time each will next wake up
    * Its size is the number of waiting requests
@@ -152,6 +216,29 @@ export class RequestHandler {
     this.apiKeyBalancing = options.apiKeyBalancing ?? "roundRobin";
     this.verbose = !!options.verbose;
     this.onRateLimit = options.onRateLimit;
+
+    this.maxRequestsPerMinute =
+      options.maxRequestsPerMinute ?? TORN_MAX_REQUESTS_PER_MINUTE;
+    if (
+      !Number.isInteger(this.maxRequestsPerMinute) ||
+      this.maxRequestsPerMinute < 1 ||
+      this.maxRequestsPerMinute > TORN_MAX_REQUESTS_PER_MINUTE
+    ) {
+      throw new RangeError(
+        `maxRequestsPerMinute must be an integer from 1 to ${TORN_MAX_REQUESTS_PER_MINUTE}, got ${String(options.maxRequestsPerMinute)}`,
+      );
+    }
+
+    this.serverRateLimitRetries =
+      options.serverRateLimitRetries ?? DEFAULT_SERVER_RATE_LIMIT_RETRIES;
+    if (
+      !Number.isInteger(this.serverRateLimitRetries) ||
+      this.serverRateLimitRetries < 0
+    ) {
+      throw new RangeError(
+        `serverRateLimitRetries must be a non-negative integer, got ${String(options.serverRateLimitRetries)}`,
+      );
+    }
 
     for (const key of this.apiKeys) {
       this.requestTimestamps.set(key, []);
@@ -198,6 +285,9 @@ export class RequestHandler {
   /**
    * Checks if a specific API key is within its rate limit and can be used immediately
    *
+   * A key is unavailable while it has `maxRequestsPerMinute` requests in the last minute,
+   * or while it is backed off after Torn returned error code 5
+   *
    * Prunes timestamps older than one minute from the tracking array
    * @param {string} apiKey - The API key to check
    * @returns {boolean} True if the key is available for use, otherwise false
@@ -212,7 +302,11 @@ export class RequestHandler {
       (ts) => ts > oneMinuteAgo,
     );
     this.requestTimestamps.set(apiKey, timestamps);
-    return timestamps.length < 100;
+    const blocked = this.blockedKeys.get(apiKey);
+    if (blocked && blocked.until > now) {
+      return false;
+    }
+    return timestamps.length < this.maxRequestsPerMinute;
   }
 
   /**
@@ -239,24 +333,48 @@ export class RequestHandler {
   }
 
   /**
+   * Calculates how long to wait until any key in the pool becomes available again, and why
+   *
+   * A key's wait is the longer of its client-side wait (its counter is full) and its
+   * server-side backoff (Torn returned error code 5); the shortest wait across keys wins
+   * @returns {{ waitMs: number; reason: RateLimitWaitReason }} The wait in milliseconds and what it is for
+   */
+  private getNextWait(): { waitMs: number; reason: RateLimitWaitReason } {
+    const now = Date.now();
+    let waitMs = 60_100;
+    let reason: RateLimitWaitReason = "client";
+
+    for (const key of this.apiKeys) {
+      const timestamps = this.requestTimestamps.get(key) ?? [];
+      let clientWait = 0;
+      if (timestamps.length >= this.maxRequestsPerMinute) {
+        // A slot frees up when the request `maxRequestsPerMinute` places from the end
+        // leaves the window; with a lower limit that is not necessarily the oldest one
+        const limitingTimestamp =
+          timestamps[timestamps.length - this.maxRequestsPerMinute];
+        clientWait = 60_000 - (now - limitingTimestamp) + 100;
+      }
+      const serverWait = Math.max(
+        0,
+        (this.blockedKeys.get(key)?.until ?? 0) - now,
+      );
+
+      const keyWait = Math.max(clientWait, serverWait);
+      if (keyWait < waitMs) {
+        waitMs = keyWait;
+        reason =
+          serverWait > 0 && serverWait >= clientWait ? "server" : "client";
+      }
+    }
+    return { waitMs: Math.max(0, waitMs), reason };
+  }
+
+  /**
    * Calculates the minimum time to wait until any key in the pool becomes available again
    * @returns {number} The minimum wait time in milliseconds
    */
   private getMinWaitTime(): number {
-    const now = Date.now();
-    let minWaitTime = 60_100;
-
-    for (const key of this.apiKeys) {
-      const timestamps = this.requestTimestamps.get(key) ?? [];
-      if (timestamps.length >= 100) {
-        const oldestRequestTimestamp = timestamps[0];
-        const keyWaitTime = 60_000 - (now - oldestRequestTimestamp) + 100;
-        if (keyWaitTime < minWaitTime) {
-          minWaitTime = keyWaitTime;
-        }
-      }
-    }
-    return Math.max(0, minWaitTime);
+    return this.getNextWait().waitMs;
   }
 
   /**
@@ -280,20 +398,13 @@ export class RequestHandler {
   }
 
   /**
-   * The core method for executing a single API request
+   * Gets a key for the next attempt of a request
    *
-   * It handles key selection, rate limiting, request creation, middleware, and response parsing
-   * @template T - The expected type of the successful response data
-   * @param {string} path - The API endpoint path (e.g., "/user/1234")
-   * @param {Record<string, unknown>} query - The query parameters for the request
-   * @returns {Promise<T>} A promise that resolves with the fetched data
+   * In `autoDelay` mode, waits until a key is usable, emitting `onRateLimit` events and
+   * counting in `getRateLimitStatus()` while waiting. In other modes, throws if no key is usable
+   * @returns {Promise<string>} The API key to send the request with
    */
-  private async makeRequest<T = unknown>(
-    path: string,
-    query: Record<string, unknown>,
-  ): Promise<T> {
-    this.log("Request received:", path, query);
-
+  private async acquireKeyOrWait(): Promise<string> {
     let apiKey = this.acquireKey();
 
     // In autoDelay mode, keep waiting until a slot frees up: other queued
@@ -303,17 +414,22 @@ export class RequestHandler {
       const waitStart = Date.now();
       try {
         while (!apiKey) {
-          const waitTime = this.getMinWaitTime();
-          const resumeAt = Date.now() + waitTime;
+          const { waitMs, reason } = this.getNextWait();
+          const resumeAt = Date.now() + waitMs;
           this.waiters.set(waiter, resumeAt);
-          this.log(`All keys are on cooldown. Delaying for ${waitTime}ms...`);
+          this.log(
+            reason === "server"
+              ? `All keys are backed off after Torn error code ${TOO_MANY_REQUESTS_CODE}. Delaying for ${waitMs}ms...`
+              : `All keys are on cooldown. Delaying for ${waitMs}ms...`,
+          );
           this.emitRateLimit({
             type: "waiting",
-            waitMs: waitTime,
+            waitMs,
             resumeAt,
             queued: this.waiters.size,
+            reason,
           });
-          await new Promise((resolve) => setTimeout(resolve, waitTime));
+          await new Promise((resolve) => setTimeout(resolve, waitMs));
           apiKey = this.acquireKey();
         }
       } finally {
@@ -328,12 +444,117 @@ export class RequestHandler {
 
     if (!apiKey) {
       const error = new TornRateLimitError(
-        "Rate limit of 100 requests/minute exceeded for all available keys",
+        `Rate limit of ${this.maxRequestsPerMinute} requests/minute exceeded for all available keys`,
       );
       this.log("Rate limit exceeded for all keys");
       throw error;
     }
 
+    return apiKey;
+  }
+
+  /**
+   * Decides whether a failed attempt should be retried as a server-side rate limit
+   * @param {unknown} error - The error thrown by the attempt
+   * @param {number} retries - How many times this request has already been retried
+   * @returns {boolean} True if the request should wait and be resent
+   */
+  private shouldRetryServerRateLimit(error: unknown, retries: number): boolean {
+    return (
+      this.rateLimitMode === "autoDelay" &&
+      retries < this.serverRateLimitRetries &&
+      isServerRateLimitError(error)
+    );
+  }
+
+  /**
+   * Backs a key off after Torn rejected a request on it with error code 5,
+   * so no request uses it until the backoff ends
+   *
+   * The backoff doubles with every consecutive code 5 on the same request (10s, 20s, 40s, ...)
+   * and is capped at 60s. A longer backoff already set by another request is kept
+   * @param {string} apiKey - The key Torn rejected
+   * @param {number} retries - How many times the request has already been retried
+   */
+  private blockKey(apiKey: string, retries: number) {
+    const now = Date.now();
+    const backoffMs = Math.min(
+      SERVER_BACKOFF_BASE_MS * 2 ** retries,
+      SERVER_BACKOFF_MAX_MS,
+    );
+    const current = this.blockedKeys.get(apiKey);
+    this.blockedKeys.set(apiKey, {
+      sinceSend: this.sendCount,
+      until: Math.max(current?.until ?? 0, now + backoffMs),
+    });
+    this.log(
+      `Torn returned error code ${TOO_MANY_REQUESTS_CODE} for key ${apiKey.slice(0, 5)}... ` +
+        `Backing it off for ${backoffMs}ms (retry ${retries + 1}/${this.serverRateLimitRetries})`,
+    );
+  }
+
+  /**
+   * Clears a key's backoff after a successful response
+   *
+   * Only a request sent after the latest code 5 clears it: a request that was already
+   * in flight says nothing about whether the key has recovered
+   * @param {string} apiKey - The key the successful request used
+   * @param {number} sendNumber - The successful attempt's position in `sendCount`
+   */
+  private unblockKey(apiKey: string, sendNumber: number) {
+    const blocked = this.blockedKeys.get(apiKey);
+    if (blocked && sendNumber > blocked.sinceSend) {
+      this.blockedKeys.delete(apiKey);
+    }
+  }
+
+  /**
+   * The core method for executing a single API request
+   *
+   * It handles key selection, rate limiting, retries after Torn error code 5 (`autoDelay` mode),
+   * request creation and response parsing
+   * @template T - The expected type of the successful response data
+   * @param {string} path - The API endpoint path (e.g., "/user/1234")
+   * @param {Record<string, unknown>} query - The query parameters for the request
+   * @returns {Promise<T>} A promise that resolves with the fetched data
+   */
+  private async makeRequest<T = unknown>(
+    path: string,
+    query: Record<string, unknown>,
+  ): Promise<T> {
+    this.log("Request received:", path, query);
+
+    let apiKey = await this.acquireKeyOrWait();
+
+    for (let retries = 0; ; retries++) {
+      const sendNumber = ++this.sendCount;
+      try {
+        const result = await this.send<T>(apiKey, path, query);
+        this.unblockKey(apiKey, sendNumber);
+        return result;
+      } catch (error) {
+        if (!this.shouldRetryServerRateLimit(error, retries)) {
+          throw error;
+        }
+        this.blockKey(apiKey, retries);
+        apiKey = await this.acquireKeyOrWait();
+      }
+    }
+  }
+
+  /**
+   * Sends one attempt of a request with the given key and parses the response
+   * @template T - The expected type of the successful response data
+   * @param {string} apiKey - The API key to authenticate with
+   * @param {string} path - The API endpoint path (e.g., "/user/1234")
+   * @param {Record<string, unknown>} query - The query parameters for the request
+   * @returns {Promise<T>} A promise that resolves with the fetched data
+   */
+  private async send<T>(
+    apiKey: string,
+    path: string,
+    query: Record<string, unknown>,
+  ): Promise<T> {
     this.log(`Using API key: ${apiKey.slice(0, 5)}...`);
 
     const url = new URL(`${this.apiUrl}${path}`);
@@ -362,9 +583,18 @@ export class RequestHandler {
       const response = await fetch(url.toString(), requestOptions);
 
       if (!response.ok) {
-        throw new Error(
+        const error = new Error(
           `Request failed with status ${response.status}: ${response.statusText}`,
         );
+        // With the `X-Http-Status-Codes: true` header Torn sends code 5 as HTTP 429.
+        // 429 is also used for other codes (key change cooldown, daily read limit), so check the body
+        if (response.status === 429) {
+          const body: unknown = await response.json().catch(() => undefined);
+          if (isApiError(body) && body.error.code === TOO_MANY_REQUESTS_CODE) {
+            httpTooManyRequestsErrors.add(error);
+          }
+        }
+        throw error;
       }
 
       const contentType = response.headers.get("content-type") ?? "";
@@ -408,6 +638,8 @@ export class RequestHandler {
 
   /**
    * Returns real-time rate limit information for each API key
+   *
+   * `remaining` is counted against `maxRequestsPerMinute`
    * @returns {Record<string, { used: number; remaining: number; resetInMs: number }>} An object where keys are partial API keys
    * and values contain usage details
    */
@@ -427,7 +659,7 @@ export class RequestHandler {
         (ts) => ts > oneMinuteAgo,
       );
       const used = timestamps.length;
-      const remaining = Math.max(0, 100 - used);
+      const remaining = Math.max(0, this.maxRequestsPerMinute - used);
       const oldestRequest = timestamps[0] ?? null;
       const resetInMs = oldestRequest
         ? Math.max(0, 60_000 - (now - oldestRequest))
@@ -444,6 +676,8 @@ export class RequestHandler {
 
   /**
    * Returns how many requests are currently waiting for the rate limit and when the next one wakes up
+   *
+   * Includes requests waiting to be resent after Torn returned error code 5
    * @returns {RateLimitStatus} The number of waiting requests and the earliest pending wake time
    */
   public getRateLimitStatus(): RateLimitStatus {

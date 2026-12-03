@@ -68,6 +68,7 @@ describe("TornAPI rate limit observation", () => {
       waitMs: 60_100,
       resumeAt: now + 60_100,
       queued: 1,
+      reason: "client",
     });
 
     await jest.advanceTimersByTimeAsync(60_100);
@@ -82,4 +83,35 @@ describe("TornAPI rate limit observation", () => {
     // Existing per-key info is unchanged and still only shows the key prefix
     expect(Object.keys(client.getRateLimitInfo())).toEqual(["KEY1"]);
   });
+
+  it("should pass maxRequestsPerMinute and serverRateLimitRetries through", async () => {
+    mockFetch.mockImplementation(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({ error: { code: 5, error: "Too many requests" } }),
+        ),
+      ),
+    );
+    const client = new TornAPI({
+      apiKeys: ["KEY1"],
+      maxRequestsPerMinute: 90,
+      serverRateLimitRetries: 0,
+    });
+
+    expect(client.getRateLimitInfo().KEY1).toMatchObject({ remaining: 90 });
+    await expect(client.torn.timestamp()).rejects.toMatchObject({
+      name: "TornApiError",
+      code: 5,
+    });
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([0, 101, 1.5])(
+    "should reject maxRequestsPerMinute: %p",
+    (maxRequestsPerMinute) => {
+      expect(
+        () => new TornAPI({ apiKeys: ["KEY1"], maxRequestsPerMinute }),
+      ).toThrow(RangeError);
+    },
+  );
 });
