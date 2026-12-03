@@ -294,7 +294,15 @@ describe("RequestHandler", () => {
       await jest.advanceTimersByTimeAsync(0);
 
       expect(onRateLimit.mock.calls).toEqual([
-        [{ type: "waiting", waitMs: 5100, resumeAt: now + 5100, queued: 1 }],
+        [
+          {
+            type: "waiting",
+            waitMs: 5100,
+            resumeAt: now + 5100,
+            queued: 1,
+            reason: "client",
+          },
+        ],
       ]);
       expect(mockFetch).not.toHaveBeenCalled();
 
@@ -302,7 +310,15 @@ describe("RequestHandler", () => {
       await request;
 
       expect(onRateLimit.mock.calls).toEqual([
-        [{ type: "waiting", waitMs: 5100, resumeAt: now + 5100, queued: 1 }],
+        [
+          {
+            type: "waiting",
+            waitMs: 5100,
+            resumeAt: now + 5100,
+            queued: 1,
+            reason: "client",
+          },
+        ],
         [{ type: "resumed", waitedMs: 5100, queued: 0 }],
       ]);
       expect(mockFetch).toHaveBeenCalledTimes(1);
@@ -322,9 +338,27 @@ describe("RequestHandler", () => {
       await jest.advanceTimersByTimeAsync(0);
 
       expect(onRateLimit.mock.calls.map(([event]) => event)).toEqual([
-        { type: "waiting", waitMs: 5100, resumeAt: now + 5100, queued: 1 },
-        { type: "waiting", waitMs: 5100, resumeAt: now + 5100, queued: 2 },
-        { type: "waiting", waitMs: 5100, resumeAt: now + 5100, queued: 3 },
+        {
+          type: "waiting",
+          waitMs: 5100,
+          resumeAt: now + 5100,
+          queued: 1,
+          reason: "client",
+        },
+        {
+          type: "waiting",
+          waitMs: 5100,
+          resumeAt: now + 5100,
+          queued: 2,
+          reason: "client",
+        },
+        {
+          type: "waiting",
+          waitMs: 5100,
+          resumeAt: now + 5100,
+          queued: 3,
+          reason: "client",
+        },
       ]);
       onRateLimit.mockClear();
 
@@ -332,8 +366,20 @@ describe("RequestHandler", () => {
       await jest.advanceTimersByTimeAsync(5100);
       expect(onRateLimit.mock.calls.map(([event]) => event)).toEqual([
         { type: "resumed", waitedMs: 5100, queued: 2 },
-        { type: "waiting", waitMs: 55_000, resumeAt: now + 60_100, queued: 2 },
-        { type: "waiting", waitMs: 55_000, resumeAt: now + 60_100, queued: 2 },
+        {
+          type: "waiting",
+          waitMs: 55_000,
+          resumeAt: now + 60_100,
+          queued: 2,
+          reason: "client",
+        },
+        {
+          type: "waiting",
+          waitMs: 55_000,
+          resumeAt: now + 60_100,
+          queued: 2,
+          reason: "client",
+        },
       ]);
       expect(handler.getRateLimitStatus()).toEqual({
         waiting: 2,
@@ -472,5 +518,546 @@ describe("RequestHandler", () => {
         resumeAt: null,
       });
     });
+  });
+
+  describe("Server-side rate limit (error code 5)", () => {
+    const okResponse = () =>
+      Promise.resolve(new Response(JSON.stringify({ ok: true })));
+    const apiErrorResponse = (code: number, error: string) => () =>
+      Promise.resolve(new Response(JSON.stringify({ error: { code, error } })));
+    const tooManyRequests = apiErrorResponse(5, "Too many requests");
+    const http429 = (code: number) => () =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({ error: { code, error: "Too many requests" } }),
+          { status: 429, statusText: "Too Many Requests" },
+        ),
+      );
+    /** The key sent with the n-th (0-based) fetch call */
+    const keyOfCall = (n: number) =>
+      (mockFetch.mock.calls[n][1]?.headers as Record<string, string>)
+        .Authorization;
+    const events = (listener: jest.Mock) =>
+      listener.mock.calls.map(([event]) => event);
+
+    it("should wait 10s and resend after a single code 5", async () => {
+      mockFetch
+        .mockImplementationOnce(tooManyRequests)
+        .mockImplementation(okResponse);
+      const onRateLimit = jest.fn();
+      const handler = new RequestHandler({ apiKeys: ["KEY1"], onRateLimit });
+      const start = Date.now();
+
+      const request = (handler as any).makeRequest("/test", {});
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(events(onRateLimit)).toEqual([
+        {
+          type: "waiting",
+          waitMs: 10_000,
+          resumeAt: start + 10_000,
+          queued: 1,
+          reason: "server",
+        },
+      ]);
+      expect(handler.getRateLimitStatus()).toEqual({
+        waiting: 1,
+        resumeAt: start + 10_000,
+      });
+
+      await jest.advanceTimersByTimeAsync(9_999);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+
+      await jest.advanceTimersByTimeAsync(1);
+      await expect(request).resolves.toEqual({ ok: true });
+
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+      expect(events(onRateLimit)).toEqual([
+        expect.objectContaining({ type: "waiting", reason: "server" }),
+        { type: "resumed", waitedMs: 10_000, queued: 0 },
+      ]);
+      expect(handler.getRateLimitStatus()).toEqual({
+        waiting: 0,
+        resumeAt: null,
+      });
+      // The successful resend cleared the backoff
+      expect((handler as any).blockedKeys.size).toBe(0);
+    });
+
+    it("should back off 10s, 20s, 40s and then throw the original TornApiError", async () => {
+      mockFetch.mockImplementation(tooManyRequests);
+      const onRateLimit = jest.fn();
+      const handler = new RequestHandler({ apiKeys: ["KEY1"], onRateLimit });
+
+      const outcome = (handler as any)
+        .makeRequest("/test", {})
+        .catch((error: Error) => error);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+
+      for (const [waitMs, calls] of [
+        [10_000, 2],
+        [20_000, 3],
+        [40_000, 4],
+      ]) {
+        await jest.advanceTimersByTimeAsync(waitMs - 1);
+        expect(mockFetch).toHaveBeenCalledTimes(calls - 1);
+        await jest.advanceTimersByTimeAsync(1);
+        expect(mockFetch).toHaveBeenCalledTimes(calls);
+      }
+
+      const error = await outcome;
+      expect(error).toBeInstanceOf(TornApiError);
+      expect(error).toMatchObject({ code: 5, message: "Too many requests" });
+      expect(mockFetch).toHaveBeenCalledTimes(4);
+
+      const waits = events(onRateLimit).filter((e) => e.type === "waiting");
+      expect(waits.map((e) => [e.waitMs, e.reason])).toEqual([
+        [10_000, "server"],
+        [20_000, "server"],
+        [40_000, "server"],
+      ]);
+      expect(handler.getRateLimitStatus()).toEqual({
+        waiting: 0,
+        resumeAt: null,
+      });
+    });
+
+    it("should cap the backoff at 60s", async () => {
+      mockFetch.mockImplementation(tooManyRequests);
+      const onRateLimit = jest.fn();
+      const handler = new RequestHandler({
+        apiKeys: ["KEY1"],
+        onRateLimit,
+        serverRateLimitRetries: 5,
+      });
+
+      const outcome = (handler as any)
+        .makeRequest("/test", {})
+        .catch((error: Error) => error);
+      await jest.advanceTimersByTimeAsync(10_000 + 20_000 + 40_000 + 60_000);
+      await jest.advanceTimersByTimeAsync(60_000);
+
+      expect(await outcome).toMatchObject({ code: 5 });
+      expect(mockFetch).toHaveBeenCalledTimes(6);
+      expect(
+        events(onRateLimit)
+          .filter((e) => e.type === "waiting")
+          .map((e) => e.waitMs),
+      ).toEqual([10_000, 20_000, 40_000, 60_000, 60_000]);
+    });
+
+    it("should throw immediately and not back off when serverRateLimitRetries is 0", async () => {
+      mockFetch
+        .mockImplementationOnce(tooManyRequests)
+        .mockImplementation(okResponse);
+      const onRateLimit = jest.fn();
+      const handler = new RequestHandler({
+        apiKeys: ["KEY1"],
+        onRateLimit,
+        serverRateLimitRetries: 0,
+      });
+
+      const error = await (handler as any)
+        .makeRequest("/test", {})
+        .catch((e: Error) => e);
+      expect(error).toBeInstanceOf(TornApiError);
+      expect(error).toMatchObject({ code: 5 });
+      expect(onRateLimit).not.toHaveBeenCalled();
+
+      // The key is not backed off, so the next request is sent right away
+      await expect((handler as any).makeRequest("/test", {})).resolves.toEqual({
+        ok: true,
+      });
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+    });
+
+    it("should make other requests on a backed-off key wait instead of sending them", async () => {
+      mockFetch
+        .mockImplementationOnce(tooManyRequests)
+        .mockImplementation(okResponse);
+      const onRateLimit = jest.fn();
+      const handler = new RequestHandler({ apiKeys: ["KEY1"], onRateLimit });
+      const start = Date.now();
+
+      const first = (handler as any).makeRequest("/test", {});
+      await jest.advanceTimersByTimeAsync(1_000);
+      onRateLimit.mockClear();
+
+      const second = (handler as any).makeRequest("/test", {});
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(events(onRateLimit)).toEqual([
+        {
+          type: "waiting",
+          waitMs: 9_000,
+          resumeAt: start + 10_000,
+          queued: 2,
+          reason: "server",
+        },
+      ]);
+      expect(handler.getRateLimitStatus()).toEqual({
+        waiting: 2,
+        resumeAt: start + 10_000,
+      });
+
+      await jest.advanceTimersByTimeAsync(9_000);
+      await expect(Promise.all([first, second])).resolves.toEqual([
+        { ok: true },
+        { ok: true },
+      ]);
+      expect(mockFetch).toHaveBeenCalledTimes(3);
+      expect(handler.getRateLimitStatus()).toEqual({
+        waiting: 0,
+        resumeAt: null,
+      });
+    });
+
+    it("should skip a backed-off key and use another one", async () => {
+      mockFetch
+        .mockImplementationOnce(tooManyRequests)
+        .mockImplementation(okResponse);
+      const onRateLimit = jest.fn();
+      const handler = new RequestHandler({
+        apiKeys: ["KEY1", "KEY2"],
+        onRateLimit,
+      });
+
+      await expect((handler as any).makeRequest("/test", {})).resolves.toEqual({
+        ok: true,
+      });
+      expect(keyOfCall(0)).toBe("ApiKey KEY1");
+      expect(keyOfCall(1)).toBe("ApiKey KEY2");
+
+      // Round robin would pick KEY1 next, but it is still backed off
+      await (handler as any).makeRequest("/test", {});
+      expect(keyOfCall(2)).toBe("ApiKey KEY2");
+
+      expect(onRateLimit).not.toHaveBeenCalled();
+      expect(mockFetch).toHaveBeenCalledTimes(3);
+    });
+
+    it("should not clear the backoff when a request sent before the code 5 succeeds", async () => {
+      // Request A is slow and succeeds; request B, sent at the same time, gets code 5
+      mockFetch
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) =>
+              setTimeout(
+                () => resolve(new Response(JSON.stringify({ ok: true }))),
+                500,
+              ),
+            ),
+        )
+        .mockImplementationOnce(tooManyRequests)
+        .mockImplementation(okResponse);
+      const handler = new RequestHandler({ apiKeys: ["KEY1"] });
+
+      const a = (handler as any).makeRequest("/a", {});
+      const b = (handler as any).makeRequest("/b", {});
+      await jest.advanceTimersByTimeAsync(500);
+      await a;
+
+      const c = (handler as any).makeRequest("/c", {});
+      await jest.advanceTimersByTimeAsync(0);
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+
+      await jest.advanceTimersByTimeAsync(9_500);
+      await Promise.all([b, c]);
+      expect(mockFetch).toHaveBeenCalledTimes(4);
+    });
+
+    it.each([
+      [0, "Unknown error"],
+      [2, "Incorrect key"],
+      [8, "IP block"],
+      [11, "Key change error"],
+      [14, "Daily read limit reached"],
+    ])("should not retry error code %i", async (code, message) => {
+      mockFetch.mockImplementation(apiErrorResponse(code, message));
+      const onRateLimit = jest.fn();
+      const handler = new RequestHandler({ apiKeys: ["KEY1"], onRateLimit });
+
+      await expect(
+        (handler as any).makeRequest("/test", {}),
+      ).rejects.toMatchObject({ name: "TornApiError", code, message });
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(onRateLimit).not.toHaveBeenCalled();
+    });
+
+    it("should retry an HTTP 429 whose body is code 5 (X-Http-Status-Codes header)", async () => {
+      mockFetch
+        .mockImplementationOnce(http429(5))
+        .mockImplementation(okResponse);
+      const onRateLimit = jest.fn();
+      const handler = new RequestHandler({
+        apiKeys: ["KEY1"],
+        onRateLimit,
+        headers: { "X-Http-Status-Codes": "true" },
+      });
+
+      const request = (handler as any).makeRequest("/test", {});
+      await jest.advanceTimersByTimeAsync(10_000);
+
+      await expect(request).resolves.toEqual({ ok: true });
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+      expect(onRateLimit).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "waiting", reason: "server" }),
+      );
+    });
+
+    it("should keep the previous HTTP 429 error once retries are exhausted", async () => {
+      mockFetch.mockImplementation(http429(5));
+      const handler = new RequestHandler({
+        apiKeys: ["KEY1"],
+        serverRateLimitRetries: 1,
+      });
+
+      const outcome = (handler as any)
+        .makeRequest("/test", {})
+        .catch((error: Error) => error);
+      await jest.advanceTimersByTimeAsync(10_000);
+
+      const error = await outcome;
+      expect(error).not.toBeInstanceOf(TornApiError);
+      expect(error.message).toBe(
+        "Request failed with status 429: Too Many Requests",
+      );
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+    });
+
+    it("should not retry an HTTP 429 with another error code", async () => {
+      mockFetch.mockImplementation(http429(14));
+      const onRateLimit = jest.fn();
+      const handler = new RequestHandler({ apiKeys: ["KEY1"], onRateLimit });
+
+      await expect((handler as any).makeRequest("/test", {})).rejects.toThrow(
+        "Request failed with status 429: Too Many Requests",
+      );
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(onRateLimit).not.toHaveBeenCalled();
+    });
+
+    it.each(["throwOnLimit", "ignore"] as const)(
+      'should not retry or emit events in "%s" mode',
+      async (rateLimitMode) => {
+        mockFetch
+          .mockImplementationOnce(tooManyRequests)
+          .mockImplementation(okResponse);
+        const onRateLimit = jest.fn();
+        const handler = new RequestHandler({
+          apiKeys: ["KEY1"],
+          rateLimitMode,
+          onRateLimit,
+        });
+
+        await expect(
+          (handler as any).makeRequest("/test", {}),
+        ).rejects.toMatchObject({ name: "TornApiError", code: 5 });
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+
+        // Nothing is backed off: the next request goes out immediately
+        await expect(
+          (handler as any).makeRequest("/test", {}),
+        ).resolves.toEqual({ ok: true });
+        expect(mockFetch).toHaveBeenCalledTimes(2);
+        expect(onRateLimit).not.toHaveBeenCalled();
+        expect(handler.getRateLimitStatus()).toEqual({
+          waiting: 0,
+          resumeAt: null,
+        });
+      },
+    );
+
+    it("should retry code 5 for paginated .next() calls", async () => {
+      mockFetch
+        .mockImplementationOnce(() =>
+          Promise.resolve(
+            new Response(
+              JSON.stringify({
+                items: [1],
+                _metadata: {
+                  links: {
+                    next: "https://api.torn.com/v2/test?offset=1",
+                    prev: null,
+                  },
+                },
+              }),
+            ),
+          ),
+        )
+        .mockImplementationOnce(tooManyRequests)
+        .mockImplementation(okResponse);
+      const onRateLimit = jest.fn();
+      const handler = new RequestHandler({ apiKeys: ["KEY1"], onRateLimit });
+
+      const page = await (handler as any).makeRequest("/test", {});
+      const next = page.next();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(events(onRateLimit)).toEqual([
+        expect.objectContaining({
+          type: "waiting",
+          waitMs: 10_000,
+          reason: "server",
+        }),
+      ]);
+
+      await jest.advanceTimersByTimeAsync(10_000);
+      await expect(next).resolves.toEqual({ ok: true });
+      expect(mockFetch).toHaveBeenCalledTimes(3);
+      expect(mockFetch.mock.calls[2][0]).toBe(
+        "https://api.torn.com/v2/test?offset=1",
+      );
+    });
+
+    it("should never put API keys in events or errors", async () => {
+      const secret = "SECRETKEY1234567";
+      mockFetch.mockImplementation(tooManyRequests);
+      const onRateLimit = jest.fn();
+      const handler = new RequestHandler({
+        apiKeys: [secret],
+        onRateLimit,
+        serverRateLimitRetries: 1,
+      });
+
+      const outcome = (handler as any)
+        .makeRequest("/test", {})
+        .catch((error: Error) => error);
+      await jest.advanceTimersByTimeAsync(10_000);
+      const error = await outcome;
+
+      expect(JSON.stringify(onRateLimit.mock.calls)).not.toContain(secret);
+      expect(String(error)).not.toContain(secret);
+      expect(JSON.stringify(error)).not.toContain(secret);
+      expect(Object.keys(handler.getRateLimitInfo())).toEqual(["SECRE"]);
+    });
+
+    it("should complete the retry when the callback throws", async () => {
+      mockFetch
+        .mockImplementationOnce(tooManyRequests)
+        .mockImplementation(okResponse);
+      const onRateLimit = jest.fn(() => {
+        throw new Error("listener failed");
+      });
+      const handler = new RequestHandler({ apiKeys: ["KEY1"], onRateLimit });
+
+      const request = (handler as any).makeRequest("/test", {});
+      await jest.advanceTimersByTimeAsync(10_000);
+
+      await expect(request).resolves.toEqual({ ok: true });
+      expect(onRateLimit).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([-1, 1.5, NaN])(
+      "should reject serverRateLimitRetries: %p",
+      (serverRateLimitRetries) => {
+        expect(
+          () =>
+            new RequestHandler({ apiKeys: ["KEY1"], serverRateLimitRetries }),
+        ).toThrow(RangeError);
+      },
+    );
+  });
+
+  describe("maxRequestsPerMinute", () => {
+    const okResponse = () =>
+      Promise.resolve(new Response(JSON.stringify({ ok: true })));
+
+    it("should throttle at the configured limit and report remaining against it", async () => {
+      mockFetch.mockImplementation(okResponse);
+      const onRateLimit = jest.fn();
+      const handler = new RequestHandler({
+        apiKeys: ["KEY1"],
+        maxRequestsPerMinute: 90,
+        onRateLimit,
+      });
+      const start = Date.now();
+
+      await Promise.all(
+        Array.from({ length: 10 }, () =>
+          (handler as any).makeRequest("/test", {}),
+        ),
+      );
+      expect(handler.getRateLimitInfo().KEY1).toEqual({
+        used: 10,
+        remaining: 80,
+        resetInMs: 60_000,
+      });
+
+      const all = Promise.all(
+        Array.from({ length: 81 }, () =>
+          (handler as any).makeRequest("/test", {}),
+        ),
+      );
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(mockFetch).toHaveBeenCalledTimes(90);
+      expect(handler.getRateLimitInfo().KEY1).toMatchObject({
+        used: 90,
+        remaining: 0,
+      });
+      expect(onRateLimit).toHaveBeenCalledWith({
+        type: "waiting",
+        waitMs: 60_100,
+        resumeAt: start + 60_100,
+        queued: 1,
+        reason: "client",
+      });
+
+      await jest.advanceTimersByTimeAsync(60_100);
+      await all;
+      expect(mockFetch).toHaveBeenCalledTimes(91);
+    });
+
+    it("should wait for the request at index length - limit to expire", () => {
+      const handler = new RequestHandler({
+        apiKeys: ["KEY1"],
+        maxRequestsPerMinute: 90,
+      });
+      const now = Date.now();
+      const timestamps = (handler as any).requestTimestamps.get("KEY1");
+      // 91 requests: the oldest two are 50s and 40s old, the rest are new.
+      // With a limit of 90, a slot frees when the 40s old one (index 1) expires
+      timestamps.push(now - 50_000, now - 40_000);
+      for (let i = 0; i < 89; i++) timestamps.push(now);
+
+      expect((handler as any).isKeyAvailable("KEY1")).toBe(false);
+      expect((handler as any).getMinWaitTime()).toBe(20_100);
+    });
+
+    it("should mention the configured limit in TornRateLimitError", async () => {
+      const handler = new RequestHandler({
+        apiKeys: ["KEY1"],
+        rateLimitMode: "throwOnLimit",
+        maxRequestsPerMinute: 1,
+      });
+      (handler as any).requestTimestamps.get("KEY1").push(Date.now());
+
+      await expect((handler as any).makeRequest("/test", {})).rejects.toThrow(
+        new TornRateLimitError(
+          "Rate limit of 1 requests/minute exceeded for all available keys",
+        ),
+      );
+    });
+
+    it("should default to 100", () => {
+      const handler = new RequestHandler({ apiKeys: ["KEY1"] });
+      expect(handler.getRateLimitInfo().KEY1).toEqual({
+        used: 0,
+        remaining: 100,
+        resetInMs: 0,
+      });
+    });
+
+    it.each([0, 101, 1.5, -1, NaN])(
+      "should reject maxRequestsPerMinute: %p",
+      (maxRequestsPerMinute) => {
+        expect(
+          () => new RequestHandler({ apiKeys: ["KEY1"], maxRequestsPerMinute }),
+        ).toThrow(RangeError);
+      },
+    );
   });
 });
