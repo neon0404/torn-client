@@ -95,6 +95,7 @@ export class FactionEndpoint {
    */
   public async attacks(params?: {
     filters?: ApiFiltersAttacksRevivesEnum[];
+    sortby?: "timestamp" | "id";
     limit?: number;
     sort?: "DESC" | "ASC";
     to?: number;
@@ -104,6 +105,7 @@ export class FactionEndpoint {
     const path = `/faction/attacks`;
     const query = {
       ...(params?.filters && { filters: params.filters.join(",") }),
+      ...(params?.sortby !== undefined && { sortby: params.sortby }),
       ...(params?.limit !== undefined && { limit: params.limit }),
       ...(params?.sort !== undefined && { sort: params.sort }),
       ...(params?.to !== undefined && { to: params.to }),
@@ -119,6 +121,7 @@ export class FactionEndpoint {
    */
   public async attacksfull(params?: {
     filters?: ApiFiltersAttacksRevivesEnum[];
+    sortby?: "timestamp" | "id";
     limit?: number;
     sort?: "DESC" | "ASC";
     to?: number;
@@ -128,6 +131,7 @@ export class FactionEndpoint {
     const path = `/faction/attacksfull`;
     const query = {
       ...(params?.filters && { filters: params.filters.join(",") }),
+      ...(params?.sortby !== undefined && { sortby: params.sortby }),
       ...(params?.limit !== undefined && { limit: params.limit }),
       ...(params?.sort !== undefined && { sort: params.sort }),
       ...(params?.to !== undefined && { to: params.to }),
@@ -265,6 +269,7 @@ export class FactionEndpoint {
       | "expired"
       | "available"
       | "completed";
+    sortby?: "created_at" | "executed_at" | "ready_at" | "expired_at";
     filters?: "created_at" | "executed_at" | "ready_at" | "expired_at";
     limit?: number;
     offset?: number;
@@ -278,6 +283,7 @@ export class FactionEndpoint {
     const path = `/faction/crimes`;
     const query = {
       ...(params?.cat !== undefined && { cat: params.cat }),
+      ...(params?.sortby !== undefined && { sortby: params.sortby }),
       ...(params?.filters !== undefined && { filters: params.filters }),
       ...(params?.limit !== undefined && { limit: params.limit }),
       ...(params?.offset !== undefined && { offset: params.offset }),
@@ -503,6 +509,7 @@ export class FactionEndpoint {
    */
   public async revives(params?: {
     filters?: ApiFiltersAttacksRevivesEnum[];
+    sortby?: "timestamp" | "id";
     limit?: number;
     sort?: "DESC" | "ASC";
     to?: number;
@@ -513,6 +520,7 @@ export class FactionEndpoint {
     const path = `/faction/revives`;
     const query = {
       ...(params?.filters && { filters: params.filters.join(",") }),
+      ...(params?.sortby !== undefined && { sortby: params.sortby }),
       ...(params?.limit !== undefined && { limit: params.limit }),
       ...(params?.sort !== undefined && { sort: params.sort }),
       ...(params?.to !== undefined && { to: params.to }),
@@ -529,6 +537,7 @@ export class FactionEndpoint {
    */
   public async revivesfull(params?: {
     filters?: ApiFiltersAttacksRevivesEnum[];
+    sortby?: "timestamp" | "id";
     limit?: number;
     sort?: "DESC" | "ASC";
     to?: number;
@@ -539,6 +548,7 @@ export class FactionEndpoint {
     const path = `/faction/revivesFull`;
     const query = {
       ...(params?.filters && { filters: params.filters.join(",") }),
+      ...(params?.sortby !== undefined && { sortby: params.sortby }),
       ...(params?.limit !== undefined && { limit: params.limit }),
       ...(params?.sort !== undefined && { sort: params.sort }),
       ...(params?.to !== undefined && { to: params.to }),
@@ -879,6 +889,7 @@ export class FactionEndpoint {
       | FactionWarfareTypeEnum
       | FactionTerritoryWarsCategoryEnum;
     stat?: FactionStatEnum;
+    sortby?: "created_at" | "executed_at" | "ready_at" | "expired_at";
     filters?:
       | "created_at"
       | "executed_at"
@@ -901,6 +912,7 @@ export class FactionEndpoint {
       ...(params?.to !== undefined && { to: params.to }),
       ...(params?.cat !== undefined && { cat: params.cat }),
       ...(params?.stat !== undefined && { stat: params.stat }),
+      ...(params?.sortby !== undefined && { sortby: params.sortby }),
       ...(params?.filters !== undefined && { filters: params.filters }),
       ...(params?.striptags !== undefined && { striptags: params.striptags }),
       ...(params?.sort !== undefined && { sort: params.sort }),
