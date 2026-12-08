@@ -128,6 +128,7 @@ export class UserEndpoint {
    */
   public async attacks(params?: {
     filters?: ApiFiltersAttacksRevivesEnum[];
+    sortby?: "timestamp" | "id";
     limit?: number;
     sort?: "DESC" | "ASC";
     to?: number;
@@ -137,6 +138,7 @@ export class UserEndpoint {
     const path = `/user/attacks`;
     const query = {
       ...(params?.filters && { filters: params.filters.join(",") }),
+      ...(params?.sortby !== undefined && { sortby: params.sortby }),
       ...(params?.limit !== undefined && { limit: params.limit }),
       ...(params?.sort !== undefined && { sort: params.sort }),
       ...(params?.to !== undefined && { to: params.to }),
@@ -152,6 +154,7 @@ export class UserEndpoint {
    */
   public async attacksfull(params?: {
     filters?: ApiFiltersAttacksRevivesEnum[];
+    sortby?: "timestamp" | "id";
     limit?: number;
     sort?: "DESC" | "ASC";
     to?: number;
@@ -161,6 +164,7 @@ export class UserEndpoint {
     const path = `/user/attacksfull`;
     const query = {
       ...(params?.filters && { filters: params.filters.join(",") }),
+      ...(params?.sortby !== undefined && { sortby: params.sortby }),
       ...(params?.limit !== undefined && { limit: params.limit }),
       ...(params?.sort !== undefined && { sort: params.sort }),
       ...(params?.to !== undefined && { to: params.to }),
@@ -1104,6 +1108,7 @@ export class UserEndpoint {
    */
   public async revives(params?: {
     filters?: ApiFiltersAttacksRevivesEnum[];
+    sortby?: "timestamp" | "id";
     limit?: number;
     sort?: "DESC" | "ASC";
     to?: number;
@@ -1114,6 +1119,7 @@ export class UserEndpoint {
     const path = `/user/revives`;
     const query = {
       ...(params?.filters && { filters: params.filters.join(",") }),
+      ...(params?.sortby !== undefined && { sortby: params.sortby }),
       ...(params?.limit !== undefined && { limit: params.limit }),
       ...(params?.sort !== undefined && { sort: params.sort }),
       ...(params?.to !== undefined && { to: params.to }),
@@ -1130,6 +1136,7 @@ export class UserEndpoint {
    */
   public async revivesfull(params?: {
     filters?: ApiFiltersAttacksRevivesEnum[];
+    sortby?: "timestamp" | "id";
     limit?: number;
     sort?: "DESC" | "ASC";
     to?: number;
@@ -1140,6 +1147,7 @@ export class UserEndpoint {
     const path = `/user/revivesFull`;
     const query = {
       ...(params?.filters && { filters: params.filters.join(",") }),
+      ...(params?.sortby !== undefined && { sortby: params.sortby }),
       ...(params?.limit !== undefined && { limit: params.limit }),
       ...(params?.sort !== undefined && { sort: params.sort }),
       ...(params?.to !== undefined && { to: params.to }),
