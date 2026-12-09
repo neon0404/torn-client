@@ -7,5 +7,6 @@ export type KeyLogResponse = {
     id: number | string | null;
     comment?: string | null;
     ip: string;
+    is_cached: boolean;
   }[];
 };
