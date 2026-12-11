@@ -26,6 +26,14 @@ describe("ForumEndpoint Integration Tests", () => {
     );
 
     it(
+      "forum.search should succeed",
+      async () => {
+        await expectApiSuccess(() => client.forum.search());
+      },
+      TEST_TIMEOUT,
+    );
+
+    it(
       "forum.threads should succeed",
       async () => {
         await expectApiSuccess(() => client.forum.threads());
