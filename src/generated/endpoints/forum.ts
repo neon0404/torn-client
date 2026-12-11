@@ -6,6 +6,7 @@ import type {
   ForumLookupResponse,
   ForumPostsResponse,
   ForumResponse,
+  ForumSearchResponse,
   ForumSelectionName,
   ForumThreadId,
   ForumThreadResponse,
@@ -33,6 +34,32 @@ export class ForumEndpoint {
   }): Promise<ForumCategoriesResponse> {
     const path = `/forum/categories`;
     const query = {
+      ...(params?.timestamp !== undefined && { timestamp: params.timestamp }),
+    };
+    return this.requester(path, query);
+  }
+
+  /**
+   * Search forum posts
+   * @param params - Optional query parameters
+   */
+  public async search(params?: {
+    name?: string;
+    target?: number;
+    filters?: "all" | "titles" | "original_posts" | "replies" | "polls";
+    cat?: ForumId;
+    striptags?: "true" | "false";
+    cursor?: string;
+    timestamp?: number | string;
+  }): Promise<PaginatedResponse<ForumSearchResponse> & ForumSearchResponse> {
+    const path = `/forum/search`;
+    const query = {
+      ...(params?.name !== undefined && { name: params.name }),
+      ...(params?.target !== undefined && { target: params.target }),
+      ...(params?.filters !== undefined && { filters: params.filters }),
+      ...(params?.cat !== undefined && { cat: params.cat }),
+      ...(params?.striptags !== undefined && { striptags: params.striptags }),
+      ...(params?.cursor !== undefined && { cursor: params.cursor }),
       ...(params?.timestamp !== undefined && { timestamp: params.timestamp }),
     };
     return this.requester(path, query);

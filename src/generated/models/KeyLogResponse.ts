@@ -1,3 +1,5 @@
+import type { KeyLogParameterNameEnum } from ".";
+
 /** @category Models */
 export type KeyLogResponse = {
   log: {
@@ -7,6 +9,10 @@ export type KeyLogResponse = {
     id: number | string | null;
     comment?: string | null;
     ip: string;
+    parameters: {
+      name: KeyLogParameterNameEnum;
+      value: string;
+    }[];
     is_cached: boolean;
   }[];
 };

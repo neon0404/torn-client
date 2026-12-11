@@ -2,6 +2,7 @@
 export type ForumSelectionName =
   | "categories"
   | "posts"
+  | "search"
   | "thread"
   | "threads"
   | "lookup"

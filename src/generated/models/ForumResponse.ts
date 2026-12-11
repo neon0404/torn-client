@@ -2,6 +2,7 @@ import type {
   ForumCategoriesResponse,
   ForumLookupResponse,
   ForumPostsResponse,
+  ForumSearchResponse,
   ForumThreadResponse,
   ForumThreadsResponse,
   TimestampResponse,
@@ -13,5 +14,6 @@ export type ForumResponse =
   | ForumThreadsResponse
   | ForumThreadResponse
   | ForumPostsResponse
+  | ForumSearchResponse
   | ForumLookupResponse
   | TimestampResponse;
