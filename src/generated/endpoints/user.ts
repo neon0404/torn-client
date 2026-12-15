@@ -82,6 +82,7 @@ import type {
   UserPropertyResponse,
   UserRacesResponse,
   UserRacingRecordsResponse,
+  UserReferralsResponse,
   UserRefillsResponse,
   UserResponse,
   UserSearchResponse,
@@ -1059,6 +1060,28 @@ export class UserEndpoint {
   }): Promise<UserRacingRecordsResponse> {
     const path = `/user/racingrecords`;
     const query = {
+      ...(params?.timestamp !== undefined && { timestamp: params.timestamp }),
+    };
+    return this.requester(path, query);
+  }
+
+  /**
+   * Get the players you referred
+   * @param params - Optional query parameters
+   */
+  public async referrals(params?: {
+    striptags?: "true" | "false";
+    limit?: number;
+    offset?: number;
+    timestamp?: number | string;
+  }): Promise<
+    PaginatedResponse<UserReferralsResponse> & UserReferralsResponse
+  > {
+    const path = `/user/referrals`;
+    const query = {
+      ...(params?.striptags !== undefined && { striptags: params.striptags }),
+      ...(params?.limit !== undefined && { limit: params.limit }),
+      ...(params?.offset !== undefined && { offset: params.offset }),
       ...(params?.timestamp !== undefined && { timestamp: params.timestamp }),
     };
     return this.requester(path, query);

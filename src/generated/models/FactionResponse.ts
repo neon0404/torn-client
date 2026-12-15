@@ -15,6 +15,7 @@ import type {
   FactionInventoryResponse,
   FactionLookupResponse,
   FactionMembersResponse,
+  FactionNewsResponse,
   FactionOcHistoryResponse,
   FactionOngoingChainResponse,
   FactionPositionsResponse,
@@ -36,7 +37,6 @@ import type {
   FactionWarfareResponse,
   FactionWarfareTerritoryWarsResponse,
   FactionWarsResponse,
-  NewsResponse,
   RevivesFullResponse,
   RevivesResponse,
   TimestampResponse,
@@ -48,7 +48,7 @@ export type FactionResponse =
   | FactionMembersResponse
   | FactionBasicResponse
   | FactionWarsResponse
-  | NewsResponse
+  | FactionNewsResponse
   | FactionHeadlinesResponse
   | RevivesResponse
   | FactionTerritoryWarsHistoryResponse
