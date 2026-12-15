@@ -476,6 +476,14 @@ describe("UserEndpoint Integration Tests", () => {
     );
 
     it(
+      "user.referrals should succeed",
+      async () => {
+        await expectApiSuccess(() => client.user.referrals());
+      },
+      TEST_TIMEOUT,
+    );
+
+    it(
       "user.refills should succeed",
       async () => {
         await expectApiSuccess(() => client.user.refills());

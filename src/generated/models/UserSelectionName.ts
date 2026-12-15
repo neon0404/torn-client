@@ -58,6 +58,7 @@ export type UserSelectionName =
   | "property"
   | "races"
   | "racingrecords"
+  | "referrals"
   | "refills"
   | "reports"
   | "revives"

@@ -24,6 +24,7 @@ import type {
   FactionLookupResponse,
   FactionMembersResponse,
   FactionNewsCategory,
+  FactionNewsResponse,
   FactionOcHistoryResponse,
   FactionOngoingChainResponse,
   FactionPositionsResponse,
@@ -52,7 +53,6 @@ import type {
   FactionWarfareTerritoryWarsResponse,
   FactionWarfareTypeEnum,
   FactionWarsResponse,
-  NewsResponse,
   RaidWarId,
   RankedWarId,
   ReportTypeEnum,
@@ -389,7 +389,8 @@ export class FactionEndpoint {
     from?: number;
     cat?: FactionNewsCategory;
     timestamp?: number | string;
-  }): Promise<PaginatedResponse<NewsResponse> & NewsResponse> {
+    nanostamp?: string;
+  }): Promise<PaginatedResponse<FactionNewsResponse> & FactionNewsResponse> {
     const path = `/faction/news`;
     const query = {
       ...(params?.striptags !== undefined && { striptags: params.striptags }),
@@ -399,6 +400,7 @@ export class FactionEndpoint {
       ...(params?.from !== undefined && { from: params.from }),
       ...(params?.cat !== undefined && { cat: params.cat }),
       ...(params?.timestamp !== undefined && { timestamp: params.timestamp }),
+      ...(params?.nanostamp !== undefined && { nanostamp: params.nanostamp }),
     };
     return this.requester(path, query);
   }
