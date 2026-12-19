@@ -7,6 +7,8 @@ import type {
   CompanyEmployeesResponse,
   CompanyEmployeesResponseBasic,
   CompanyId,
+  CompanyIncomeChartCategoryEnum,
+  CompanyIncomeChartResponse,
   CompanyLookupResponse,
   CompanyNewsCategory,
   CompanyProfileResponse,
@@ -54,6 +56,24 @@ export class CompanyEndpoint {
     const path = `/company/employees`;
     const query = {
       ...(params?.striptags !== undefined && { striptags: params.striptags }),
+      ...(params?.timestamp !== undefined && { timestamp: params.timestamp }),
+    };
+    return this.requester(path, query);
+  }
+
+  /**
+   * Get your company's income chart
+   * @param params - Optional query parameters
+   */
+  public async incomechart(params?: {
+    cat?: CompanyIncomeChartCategoryEnum;
+    sort?: "DESC" | "ASC";
+    timestamp?: number | string;
+  }): Promise<CompanyIncomeChartResponse> {
+    const path = `/company/incomechart`;
+    const query = {
+      ...(params?.cat !== undefined && { cat: params.cat }),
+      ...(params?.sort !== undefined && { sort: params.sort }),
       ...(params?.timestamp !== undefined && { timestamp: params.timestamp }),
     };
     return this.requester(path, query);
@@ -189,7 +209,7 @@ export class CompanyEndpoint {
     selections?: CompanySelectionName[];
     id?: CompanyId;
     legacy?: CompanySelectionName[];
-    cat?: CompanyNewsCategory;
+    cat?: CompanyNewsCategory | CompanyIncomeChartCategoryEnum;
     limit?: number;
     striptags?: "true" | "false";
     offset?: number;

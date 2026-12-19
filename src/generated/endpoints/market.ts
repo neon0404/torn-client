@@ -335,6 +335,7 @@ export class MarketPropertyTypeIdContext {
    * @param params - Optional query parameters
    */
   public async rentals(params?: {
+    sortby?: "happy" | "cost" | "cost_per_day" | "rental_period";
     offset?: number;
     limit?: number;
     sort?: "DESC" | "ASC";
@@ -344,6 +345,7 @@ export class MarketPropertyTypeIdContext {
   > {
     const path = `/market/${this.contextId}/rentals`;
     const query = {
+      ...(params?.sortby !== undefined && { sortby: params.sortby }),
       ...(params?.offset !== undefined && { offset: params.offset }),
       ...(params?.limit !== undefined && { limit: params.limit }),
       ...(params?.sort !== undefined && { sort: params.sort }),

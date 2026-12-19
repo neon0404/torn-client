@@ -4,6 +4,7 @@ import type { FactionOrganizedCrimePayoutType, UserId } from ".";
 export type FactionCrimeRewardPayout = {
   type: FactionOrganizedCrimePayoutType;
   percentage: number;
+  amount: number | null;
   paid_by: UserId;
   paid_at: number;
 };

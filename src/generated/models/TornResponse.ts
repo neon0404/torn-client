@@ -19,6 +19,7 @@ import type {
   TornHofResponse,
   TornHonorsResponse,
   TornItemAmmoResponse,
+  TornItemBonusesResponse,
   TornItemDetailsResponse,
   TornItemModsResponse,
   TornItemStatsResponse,
@@ -71,6 +72,7 @@ export type TornResponse =
   | TornGymsResponse
   | TornPokerTablesResponse
   | TornItemAmmoResponse
+  | TornItemBonusesResponse
   | TornProperties
   | TornFactionTreeResponse
   | AttackLogResponse

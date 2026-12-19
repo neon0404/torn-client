@@ -19,6 +19,7 @@ export type TornSelectionName =
   | "hof"
   | "honors"
   | "itemammo"
+  | "itembonuses"
   | "itemdetails"
   | "itemmods"
   | "items"

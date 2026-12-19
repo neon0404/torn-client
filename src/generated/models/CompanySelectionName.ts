@@ -3,6 +3,7 @@ export type CompanySelectionName =
   | "applications"
   | "companies"
   | "employees"
+  | "incomechart"
   | "news"
   | "profile"
   | "stock"
