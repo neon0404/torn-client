@@ -169,6 +169,14 @@ describe("TornEndpoint Integration Tests", () => {
     );
 
     it(
+      "torn.itembonuses should succeed",
+      async () => {
+        await expectApiSuccess(() => client.torn.itembonuses());
+      },
+      TEST_TIMEOUT,
+    );
+
+    it(
       "torn.itemmods should succeed",
       async () => {
         await expectApiSuccess(() => client.torn.itemmods());
@@ -375,6 +383,7 @@ describe("TornEndpoint Integration Tests", () => {
       },
       TEST_TIMEOUT,
     );
+    it.skip("torn.withIds(...).itembonuses should succeed", () => {});
 
     it(
       "torn.withIds(...).itemdetails should succeed",

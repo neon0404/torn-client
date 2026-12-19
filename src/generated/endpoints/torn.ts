@@ -35,6 +35,7 @@ import type {
   TornHofResponse,
   TornHonorsResponse,
   TornItemAmmoResponse,
+  TornItemBonusesResponse,
   TornItemCategory,
   TornItemDetailsResponse,
   TornItemModsResponse,
@@ -55,6 +56,7 @@ import type {
   TornSearchForCashResponse,
   TornSelectionName,
   TornShopliftingResponse,
+  TornStockChartCategoryEnum,
   TornStockDetailedResponse,
   TornStocksResponse,
   TornSubcrimesResponse,
@@ -352,6 +354,20 @@ export class TornEndpoint {
     timestamp?: number | string;
   }): Promise<TornItemAmmoResponse> {
     const path = `/torn/itemammo`;
+    const query = {
+      ...(params?.timestamp !== undefined && { timestamp: params.timestamp }),
+    };
+    return this.requester(path, query);
+  }
+
+  /**
+   * Get information about weapon and armor bonuses
+   * @param params - Optional query parameters
+   */
+  public async itembonuses(params?: {
+    timestamp?: number | string;
+  }): Promise<TornItemBonusesResponse> {
+    const path = `/torn/itembonuses`;
     const query = {
       ...(params?.timestamp !== undefined && { timestamp: params.timestamp }),
     };
@@ -659,7 +675,11 @@ export class TornEndpoint {
     to?: number;
     from?: number;
     sort?: "DESC" | "ASC";
-    cat?: TornFactionHofCategory | TornHofCategory | TornItemCategory;
+    cat?:
+      | TornFactionHofCategory
+      | TornHofCategory
+      | TornItemCategory
+      | TornStockChartCategoryEnum;
     offset?: number;
     timestamp?: number | string;
   }): Promise<TornResponse> {
@@ -837,6 +857,20 @@ export class TornIdsContext {
   }
 
   /**
+   * Get information about specific weapon and armor bonuses
+   * @param params - Optional query parameters
+   */
+  public async itembonuses(params?: {
+    timestamp?: number | string;
+  }): Promise<TornItemBonusesResponse> {
+    const path = `/torn/${this.contextId}/itembonuses`;
+    const query = {
+      ...(params?.timestamp !== undefined && { timestamp: params.timestamp }),
+    };
+    return this.requester(path, query);
+  }
+
+  /**
    * Get details for specific item(s)
    * @param params - Optional query parameters
    */
@@ -941,10 +975,12 @@ export class TornStockIdContext {
    * @param params - Optional query parameters
    */
   public async stocks(params?: {
+    cat?: TornStockChartCategoryEnum;
     timestamp?: number | string;
   }): Promise<TornStockDetailedResponse> {
     const path = `/torn/${this.contextId}/stocks`;
     const query = {
+      ...(params?.cat !== undefined && { cat: params.cat }),
       ...(params?.timestamp !== undefined && { timestamp: params.timestamp }),
     };
     return this.requester(path, query);

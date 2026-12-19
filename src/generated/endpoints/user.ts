@@ -26,6 +26,7 @@ import type {
   UserBasicResponse,
   UserBattleStatsResponse,
   UserBazaarResponse,
+  UserBloodTypeResponse,
   UserBountiesResponse,
   UserCalendarResponse,
   UserCasinoResponse,
@@ -77,6 +78,8 @@ import type {
   UserOrganizedCrimesResponse,
   UserPerksResponse,
   UserPersonalStatsResponse,
+  UserPlayerListsCategoryEnum,
+  UserPlayerListsResponse,
   UserProfileResponse,
   UserPropertiesResponse,
   UserPropertyResponse,
@@ -261,6 +264,20 @@ export class UserEndpoint {
     timestamp?: number | string;
   }): Promise<UserBattleStatsResponse> {
     const path = `/user/battlestats`;
+    const query = {
+      ...(params?.timestamp !== undefined && { timestamp: params.timestamp }),
+    };
+    return this.requester(path, query);
+  }
+
+  /**
+   * Get your blood type and compatible blood bags
+   * @param params - Optional query parameters
+   */
+  public async bloodtype(params?: {
+    timestamp?: number | string;
+  }): Promise<UserBloodTypeResponse> {
+    const path = `/user/bloodtype`;
     const query = {
       ...(params?.timestamp !== undefined && { timestamp: params.timestamp }),
     };
@@ -976,6 +993,32 @@ export class UserEndpoint {
   }
 
   /**
+   * Get your friends, enemies, targets or ignore lists
+   * @param params - Optional query parameters
+   */
+  public async playerlists(params?: {
+    cat?: UserPlayerListsCategoryEnum;
+    striptags?: "true" | "false";
+    limit?: number;
+    offset?: number;
+    sort?: "DESC" | "ASC";
+    timestamp?: number | string;
+  }): Promise<
+    PaginatedResponse<UserPlayerListsResponse> & UserPlayerListsResponse
+  > {
+    const path = `/user/playerlists`;
+    const query = {
+      ...(params?.cat !== undefined && { cat: params.cat }),
+      ...(params?.striptags !== undefined && { striptags: params.striptags }),
+      ...(params?.limit !== undefined && { limit: params.limit }),
+      ...(params?.offset !== undefined && { offset: params.offset }),
+      ...(params?.sort !== undefined && { sort: params.sort }),
+      ...(params?.timestamp !== undefined && { timestamp: params.timestamp }),
+    };
+    return this.requester(path, query);
+  }
+
+  /**
    * Get your own profile
    * @param params - Optional query parameters
    */
@@ -1216,6 +1259,8 @@ export class UserEndpoint {
       | "notInJail"
       | "inFederalJail"
       | "notInFederalJail"
+      | "isOkay"
+      | "notIsOkay"
       | "male"
       | "female"
       | "enby"
@@ -1228,6 +1273,7 @@ export class UserEndpoint {
       | "lastActionYearAgo"
       | string
     )[];
+    sortby?: "name" | "level" | "last_action" | "age";
     offset?: number;
     sort?: "DESC" | "ASC";
     cursor?: string;
@@ -1237,6 +1283,7 @@ export class UserEndpoint {
     const query = {
       ...(params?.name !== undefined && { name: params.name }),
       ...(params?.filters && { filters: params.filters.join(",") }),
+      ...(params?.sortby !== undefined && { sortby: params.sortby }),
       ...(params?.offset !== undefined && { offset: params.offset }),
       ...(params?.sort !== undefined && { sort: params.sort }),
       ...(params?.cursor !== undefined && { cursor: params.cursor }),
@@ -1410,6 +1457,7 @@ export class UserEndpoint {
     cat?:
       | ReportTypeEnum
       | UserListEnum
+      | UserPlayerListsCategoryEnum
       | PersonalStatsCategoryEnum
       | RacingRaceTypeEnum
       | TornInventoryItemType

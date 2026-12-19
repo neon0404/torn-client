@@ -2,6 +2,7 @@ import type {
   CompanyApplicationsResponse,
   CompanyEmployeesResponse,
   CompanyEmployeesResponseBasic,
+  CompanyIncomeChartResponse,
   CompanyLookupResponse,
   CompanyProfileResponse,
   CompanyProfileResponseMixed,
@@ -18,6 +19,7 @@ export type CompanyResponse =
   | CompanyProfileResponseMixed
   | CompanyProfileResponse
   | NewsResponse
+  | CompanyIncomeChartResponse
   | CompanyStockResponse
   | CompanyLookupResponse
   | TimestampResponse;
