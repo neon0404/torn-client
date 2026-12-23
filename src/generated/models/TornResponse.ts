@@ -5,6 +5,7 @@ import type {
   TornBountiesResponse,
   TornCalendarResponse,
   TornCardsResponse,
+  TornChristmasTownResponse,
   TornCityShopsResponse,
   TornCityStatsResponse,
   TornCrimesResponse,
@@ -19,6 +20,7 @@ import type {
   TornHofResponse,
   TornHonorsResponse,
   TornItemAmmoResponse,
+  TornItemBonusesResponse,
   TornItemDetailsResponse,
   TornItemModsResponse,
   TornItemStatsResponse,
@@ -71,6 +73,7 @@ export type TornResponse =
   | TornGymsResponse
   | TornPokerTablesResponse
   | TornItemAmmoResponse
+  | TornItemBonusesResponse
   | TornProperties
   | TornFactionTreeResponse
   | AttackLogResponse
@@ -81,5 +84,6 @@ export type TornResponse =
   | TornTerritoriesResponse
   | TornTerritoriesNoLinksResponse
   | TornItemModsResponse
+  | TornChristmasTownResponse
   | TornLookupResponse
   | TimestampResponse;

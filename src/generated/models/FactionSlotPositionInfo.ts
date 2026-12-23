@@ -4,5 +4,5 @@ import type { TornOrganizedCrimePositionId } from ".";
 export type FactionSlotPositionInfo = {
   id: TornOrganizedCrimePositionId;
   label: string;
-  number: number;
+  number?: number;
 };

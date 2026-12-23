@@ -63,6 +63,14 @@ describe("TornEndpoint Integration Tests", () => {
     );
 
     it(
+      "torn.christmastown should succeed",
+      async () => {
+        await expectApiSuccess(() => client.torn.christmastown());
+      },
+      TEST_TIMEOUT,
+    );
+
+    it(
       "torn.cityshops should succeed",
       async () => {
         await expectApiSuccess(() => client.torn.cityshops());
@@ -164,6 +172,14 @@ describe("TornEndpoint Integration Tests", () => {
       "torn.itemammo should succeed",
       async () => {
         await expectApiSuccess(() => client.torn.itemammo());
+      },
+      TEST_TIMEOUT,
+    );
+
+    it(
+      "torn.itembonuses should succeed",
+      async () => {
+        await expectApiSuccess(() => client.torn.itembonuses());
       },
       TEST_TIMEOUT,
     );
@@ -375,6 +391,7 @@ describe("TornEndpoint Integration Tests", () => {
       },
       TEST_TIMEOUT,
     );
+    it.skip("torn.withIds(...).itembonuses should succeed", () => {});
 
     it(
       "torn.withIds(...).itemdetails should succeed",
