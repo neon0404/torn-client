@@ -1,8 +1,8 @@
 import type {
+  AuctionHouseItemDetails,
   AuctionHouseStackableItem,
   AuctionListingId,
   BasicUser,
-  TornItemDetails,
 } from ".";
 
 /** @category Models */
@@ -13,5 +13,5 @@ export type AuctionHouseListing = {
   timestamp: number;
   price: number;
   bids: number;
-  item: AuctionHouseStackableItem | TornItemDetails;
+  item: AuctionHouseStackableItem | AuctionHouseItemDetails;
 };

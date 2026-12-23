@@ -82,6 +82,14 @@ describe("UserEndpoint Integration Tests", () => {
     );
 
     it(
+      "user.bloodtype should succeed",
+      async () => {
+        await expectApiSuccess(() => client.user.bloodtype());
+      },
+      TEST_TIMEOUT,
+    );
+
+    it(
       "user.bounties should succeed",
       async () => {
         await expectApiSuccess(() => client.user.bounties());
@@ -101,6 +109,14 @@ describe("UserEndpoint Integration Tests", () => {
       "user.casino should succeed",
       async () => {
         await expectApiSuccess(() => client.user.casino());
+      },
+      TEST_TIMEOUT,
+    );
+
+    it(
+      "user.christmastown should succeed",
+      async () => {
+        await expectApiSuccess(() => client.user.christmastown());
       },
       TEST_TIMEOUT,
     );
@@ -431,6 +447,14 @@ describe("UserEndpoint Integration Tests", () => {
         await expectApiSuccess(() =>
           client.user.personalstats({ cat: "popular" }),
         );
+      },
+      TEST_TIMEOUT,
+    );
+
+    it(
+      "user.playerlists should succeed",
+      async () => {
+        await expectApiSuccess(() => client.user.playerlists());
       },
       TEST_TIMEOUT,
     );

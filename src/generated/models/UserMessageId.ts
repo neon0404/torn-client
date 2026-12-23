@@ -1,2 +1,2 @@
 /** @category Models */
-export type UserMessageId = number;
+export type UserMessageId = number | string;

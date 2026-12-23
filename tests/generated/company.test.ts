@@ -36,6 +36,14 @@ describe("CompanyEndpoint Integration Tests", () => {
       );
 
       it(
+        "company.incomechart should succeed",
+        async () => {
+          await expectApiSuccess(() => client.company.incomechart());
+        },
+        TEST_TIMEOUT,
+      );
+
+      it(
         "company.news should succeed",
         async () => {
           await expectApiSuccess(() => client.company.news());
